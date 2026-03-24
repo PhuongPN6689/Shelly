@@ -1,0 +1,12 @@
+**/*.git
+**/*.gitignore
+node_modules/
+target/
+build/
+.dart_tool/
+.vscode/
+.idea/
+*.log
+.env*
+Dockerfile*
+.dockerignore
