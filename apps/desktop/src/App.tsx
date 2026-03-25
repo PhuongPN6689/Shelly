@@ -43,27 +43,44 @@ function TerminalGrid({ onNotify }: { onNotify: NotifyFn }) {
   if (tabs.length === 0) return <WelcomeScreen />;
 
   const [rows, cols] = splitLayout.split('x').map(Number);
-  const gridTabs = tabs.slice(0, rows * cols);
-
-  if (splitLayout === '1x1') {
-    const activeTab = tabs.find((t) => t.id === activeTabId);
-    if (!activeTab) return <WelcomeScreen />;
-    return <TerminalTab tab={activeTab} onNotify={onNotify} />;
-  }
+  // In grid mode, we show a subset. In 1x1 mode, we technically show only the active one,
+  // but we want to KEEP others mounted to avoid losing terminal state.
+  
+  const isGrid = splitLayout !== '1x1';
 
   return (
     <div
-      className="terminal-grid"
-      style={{
+      className={isGrid ? "terminal-grid" : "terminal-stack"}
+      style={isGrid ? {
         gridTemplateRows: `repeat(${rows}, 1fr)`,
         gridTemplateColumns: `repeat(${cols}, 1fr)`,
+        display: 'grid',
+        height: '100%',
+      } : {
+        position: 'relative',
+        height: '100%',
+        width: '100%',
       }}
     >
-      {gridTabs.map((tab) => (
-        <div key={tab.id} className="grid-cell">
-          <TerminalTab tab={tab} onNotify={onNotify} />
-        </div>
-      ))}
+      {tabs.map((tab) => {
+        const isVisible = isGrid || tab.id === activeTabId;
+        return (
+          <div
+            key={tab.id}
+            className={isGrid ? "grid-cell" : "stack-cell"}
+            style={{
+              display: isVisible ? 'block' : 'none',
+              height: '100%',
+              width: '100%',
+              position: isGrid ? 'relative' : 'absolute',
+              top: 0,
+              left: 0,
+            }}
+          >
+            <TerminalTab tab={tab} onNotify={onNotify} />
+          </div>
+        );
+      })}
     </div>
   );
 }

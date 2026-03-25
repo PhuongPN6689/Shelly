@@ -147,6 +147,16 @@ export default function TerminalTab({ tab, onNotify }: Props) {
     return () => observer.disconnect();
   }, []);
 
+  // Fit when tab becomes active
+  const { activeTabId } = useAppStore();
+  useEffect(() => {
+    if (activeTabId === tab.id && fitAddonRef.current) {
+      setTimeout(() => {
+        fitAddonRef.current?.fit();
+      }, 50); // Small delay to ensure the DOM is rendered visible
+    }
+  }, [activeTabId, tab.id]);
+
   // Listen for SSH Output
   useEffect(() => {
     const unlistenPromise = listen<any>(`ssh-output-${tab.id}`, (event) => {

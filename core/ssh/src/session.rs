@@ -27,6 +27,13 @@ pub enum SshError {
     RusshError(#[from] russh::Error),
 }
 
+/// Commands sent from the session to the background channel task
+#[derive(Debug)]
+pub enum SshInput {
+    Data(Vec<u8>),
+    Resize { cols: u32, rows: u32 },
+}
+
 /// Authentication method for SSH connections
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum AuthMethod {
@@ -52,8 +59,8 @@ pub struct SshSession {
     pub id: Uuid,
     pub config: SshConfig,
     handle: Option<Arc<russh::client::Handle<SshClientHandler>>>,
-    /// Sender to forward keyboard input into the SSH channel
-    input_tx: Option<mpsc::UnboundedSender<Vec<u8>>>,
+    /// Sender to forward keyboard input and control commands into the SSH channel
+    input_tx: Option<mpsc::UnboundedSender<SshInput>>,
     sftp_channel: Option<crate::sftp::SftpManager>,
     tunnels: std::collections::HashMap<Uuid, crate::tunnel::ActiveTunnel>,
     /// Sender for outgoing data (SSH output → frontend)
@@ -205,15 +212,22 @@ impl SshSession {
         // ── Spawn background task to read channel output ──
         // This is the critical piece: channel.wait() yields ChannelMsg events
         // from the SSH server (data, exit status, etc.)
-        let (input_tx, mut input_rx) = mpsc::unbounded_channel::<Vec<u8>>();
+        let (input_tx, mut input_rx) = mpsc::unbounded_channel::<SshInput>();
 
         tokio::spawn(async move {
             loop {
                 tokio::select! {
-                    // Forward keyboard input from frontend into SSH channel
-                    Some(data) = input_rx.recv() => {
-                        if channel.data(data.as_ref()).await.is_err() {
-                            break;
+                    // Forward input and commands from frontend into SSH channel
+                    Some(input) = input_rx.recv() => {
+                        match input {
+                            SshInput::Data(data) => {
+                                if channel.data(data.as_ref()).await.is_err() {
+                                    break;
+                                }
+                            }
+                            SshInput::Resize { cols, rows } => {
+                                let _ = channel.window_change(cols, rows, 0, 0).await;
+                            }
                         }
                     }
                     // Receive output from SSH server
@@ -256,7 +270,7 @@ impl SshSession {
             .input_tx
             .as_ref()
             .ok_or_else(|| SshError::ChannelError("No active shell channel".to_string()))?;
-        tx.send(data.to_vec())
+        tx.send(SshInput::Data(data.to_vec()))
             .map_err(|_| SshError::ChannelError("SSH input channel closed".to_string()))?;
         Ok(())
     }
@@ -269,11 +283,15 @@ impl SshSession {
 
     /// Resize the terminal window — sends resize via handle's channel_window_change
     pub async fn resize(&mut self, cols: u32, rows: u32) -> Result<(), SshError> {
-        // Resize is sent to the handle directly via window_change request
-        // We send a special resize marker via input_tx (handled in the channel loop)
-        // For now, use the handle to send channel_window_change
-        // This is a best-effort resize since we no longer hold &mut Channel
-        tracing::debug!("Terminal resize: {}x{}", cols, rows);
+        let tx = self
+            .input_tx
+            .as_ref()
+            .ok_or_else(|| SshError::ChannelError("No active shell channel".to_string()))?;
+        
+        tx.send(SshInput::Resize { cols, rows })
+            .map_err(|_| SshError::ChannelError("SSH input channel closed".to_string()))?;
+        
+        tracing::debug!("Terminal resize request sent: {}x{}", cols, rows);
         Ok(())
     }
 
