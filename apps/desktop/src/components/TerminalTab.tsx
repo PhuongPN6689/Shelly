@@ -1,7 +1,7 @@
 // TerminalTab Component — xterm.js Terminal Instance
 // Renders an interactive SSH terminal connected to a Tauri backend session
 
-import { useEffect, useRef, useCallback, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { WebLinksAddon } from '@xterm/addon-web-links';
@@ -34,10 +34,10 @@ export default function TerminalTab({ tab, onNotify }: Props) {
     sessionIdRef.current = tab.sessionId;
   }, [tab.sessionId]);
 
-  const initTerminal = useCallback(async () => {
+  // Initialize Terminal Instance
+  useEffect(() => {
     if (!termRef.current || xtermRef.current) return;
 
-    // Create xterm.js instance
     const term = new Terminal({
       cursorBlink: true,
       cursorStyle: 'bar',
@@ -74,13 +74,14 @@ export default function TerminalTab({ tab, onNotify }: Props) {
     term.loadAddon(webLinksAddon);
 
     term.open(termRef.current);
+    term.writeln("\x1b[36m[System] Terminal ready...\x1b[0m");
     fitAddon.fit();
 
     xtermRef.current = term;
     fitAddonRef.current = fitAddon;
 
-    // Handle terminal input → send to SSH session
-    term.onData(async (data) => {
+    // Handle input
+    const onDataDisposable = term.onData(async (data) => {
       const currentSid = sessionIdRef.current;
       if (!currentSid) return;
 
@@ -118,106 +119,106 @@ export default function TerminalTab({ tab, onNotify }: Props) {
       }
     });
 
-    // Handle window resize
-    const handleResize = () => {
-      fitAddon.fit();
-      const currentSid = sessionIdRef.current;
-      if (currentSid) {
-        invoke('ssh_resize', {
-          sessionId: currentSid,
-          cols: term.cols,
-          rows: term.rows,
-        }).catch(console.error);
-      }
-    };
-    window.addEventListener('resize', handleResize);
-
-    // Listen for SSH output events FROM TAURI - use tabId to identify the stream
-    const unlistenPromise = listen<{ sessionId: string; tabId: string; data: number[] }>(
-      'ssh-output',
-      (event) => {
-        if (event.payload.tabId === tab.id) {
-          const bytes = new Uint8Array(event.payload.data);
-          term.write(bytes);
-        }
-      }
-    );
-
-    // Connect to SSH if not yet
-    if (!tab.sessionId && tab.host) {
-      term.writeln(`\x1b[33m⏳ Connecting to ${tab.host.username}@${tab.host.ip}:${tab.host.port}...\x1b[0m`);
-
-      try {
-        onNotify('info', `⏳ Connecting...`, `${tab.host.username}@${tab.host.ip}:${tab.host.port}`);
-
-        const result = await invoke<{
-          session_id: string;
-          success: boolean;
-          error: string | null;
-        }>('ssh_connect', {
-          request: {
-            host: tab.host.ip,
-            port: tab.host.port,
-            username: tab.host.username,
-            authType: tab.host.auth_type,
-            password: tab.host.password_encrypted,
-            keyPath: tab.host.private_key_encrypted,
-            vaultRef: tab.host.vault_ref,
-            tabId: tab.id,
-          },
-        });
-
-        if (result.success) {
-          sessionIdRef.current = result.sessionId;
-          updateTab(tab.id, {
-            sessionId: result.sessionId,
-            isConnected: true,
-            isConnecting: false,
-          });
-          term.writeln(`\x1b[32m✅ Connected!\x1b[0m\r\n`);
-          term.focus();
-          setConnectionError(null);
-          onNotify('success', '✅ Connected!', `Session to ${tab.host.name} is active`);
-        } else {
-          updateTab(tab.id, { isConnecting: false });
-          const errMsg = result.error ?? 'Unknown error';
-          term.writeln(`\x1b[31m❌ Connection failed: ${errMsg}\x1b[0m`);
-          setConnectionError(errMsg);
-          onNotify('error', '❌ Connection Failed', errMsg);
-        }
-      } catch (e) {
-        updateTab(tab.id, { isConnecting: false });
-        const errMsg = String(e);
-        term.writeln(`\x1b[31m❌ Error: ${errMsg}\x1b[0m`);
-        setConnectionError(errMsg);
-        onNotify('error', '❌ SSH Error', errMsg);
-      }
-    }
-
     return () => {
-      unlistenPromise.then(fn => fn());
-      window.removeEventListener('resize', handleResize);
+      onDataDisposable.dispose();
       term.dispose();
+      xtermRef.current = null;
     };
-  }, [tab.id]);
+  }, [tab.id, isBroadcastMode, splitLayout, tabs, addHistory]);
 
-  useEffect(() => {
-    const cleanup = initTerminal();
-    return () => {
-      cleanup.then((fn) => fn?.());
-    };
-  }, [initTerminal]);
-
-  // Resize on container changes
+  // Terminal Resize Observer
   useEffect(() => {
     const observer = new ResizeObserver(() => {
-      fitAddonRef.current?.fit();
+      if (fitAddonRef.current) {
+        fitAddonRef.current.fit();
+        const currentSid = sessionIdRef.current;
+        if (currentSid && xtermRef.current) {
+          invoke('ssh_resize', {
+            sessionId: currentSid,
+            cols: xtermRef.current.cols,
+            rows: xtermRef.current.rows,
+          }).catch(console.error);
+        }
+      }
     });
     if (termRef.current) {
       observer.observe(termRef.current);
     }
     return () => observer.disconnect();
   }, []);
+
+  // Listen for SSH Output
+  useEffect(() => {
+    const unlistenPromise = listen<any>(`ssh-output-${tab.id}`, (event) => {
+      const data = typeof event.payload === 'string' ? event.payload : event.payload.data;
+      if (data && xtermRef.current) {
+        xtermRef.current.write(data);
+      }
+    });
+
+    return () => {
+      unlistenPromise.then(fn => fn());
+    };
+  }, [tab.id]);
+
+  // Handle SSH Connection
+  useEffect(() => {
+    const connect = async () => {
+      if (!tab.sessionId && tab.host && !tab.isConnected && tab.isConnecting) {
+        try {
+          onNotify('info', `⏳ Connecting...`, `${tab.host.username}@${tab.host.ip}:${tab.host.port}`);
+
+          const result = await invoke<{
+            sessionId: string;
+            success: boolean;
+            error: string | null;
+          }>('ssh_connect', {
+            request: {
+              host: tab.host.ip,
+              port: tab.host.port,
+              username: tab.host.username,
+              authType: tab.host.auth_type,
+              password: tab.host.password_encrypted,
+              keyPath: tab.host.private_key_encrypted,
+              vaultRef: tab.host.vault_ref,
+              tabId: tab.id,
+            },
+          });
+
+          if (result.success) {
+            sessionIdRef.current = result.sessionId;
+            updateTab(tab.id, {
+              sessionId: result.sessionId,
+              isConnected: true,
+              isConnecting: false,
+            });
+            if (xtermRef.current) {
+                xtermRef.current.writeln(`\x1b[32m✅ Connected!\x1b[0m\r\n`);
+                xtermRef.current.focus();
+            }
+            setConnectionError(null);
+            onNotify('success', '✅ Connected!', `Session to ${tab.host.name} is active`);
+          } else {
+            updateTab(tab.id, { isConnecting: false });
+            const errMsg = result.error ?? 'Unknown error';
+            if (xtermRef.current) xtermRef.current.writeln(`\x1b[31m❌ Connection failed: ${errMsg}\x1b[0m`);
+            setConnectionError(errMsg);
+            onNotify('error', '❌ Connection Failed', errMsg);
+          }
+        } catch (e) {
+          updateTab(tab.id, { isConnecting: false });
+          const errMsg = String(e);
+          if (xtermRef.current) xtermRef.current.writeln(`\x1b[31m❌ Error: ${errMsg}\x1b[0m`);
+          setConnectionError(errMsg);
+          onNotify('error', '❌ SSH Error', errMsg);
+        }
+      }
+    };
+
+    connect();
+  }, [tab.id, tab.sessionId, tab.host, tab.isConnected, tab.isConnecting]);
+
+
 
   return (
     <div className="terminal-tab" data-session={tab.sessionId}>

@@ -206,7 +206,6 @@ impl SshSession {
         // This is the critical piece: channel.wait() yields ChannelMsg events
         // from the SSH server (data, exit status, etc.)
         let (input_tx, mut input_rx) = mpsc::unbounded_channel::<Vec<u8>>();
-        let output_tx = self.output_tx.clone();
 
         tokio::spawn(async move {
             loop {
@@ -220,14 +219,8 @@ impl SshSession {
                     // Receive output from SSH server
                     Some(msg) = channel.wait() => {
                         match msg {
-                            ChannelMsg::Data { ref data } => {
-                                println!("📦 [SSH] Loop received data ({} bytes)", data.len());
-                                let _ = output_tx.send(data.to_vec());
-                            }
-                            ChannelMsg::ExtendedData { ref data, .. } => {
-                                println!("📦 [SSH] Loop received extended data ({} bytes)", data.len());
-                                let _ = output_tx.send(data.to_vec());
-                            }
+                            // ChannelMsg::Data and ExtendedData are now handled 
+                            // by SshClientHandler's data/extended_data methods.
                             // We only need to catch exit status and EOF here.
                             ChannelMsg::ExitStatus { exit_status } => {
                                 println!("🔌 [SSH] Channel exit status: {}", exit_status);

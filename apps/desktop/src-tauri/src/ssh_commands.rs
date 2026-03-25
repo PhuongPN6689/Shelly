@@ -100,15 +100,17 @@ pub async fn ssh_connect(
 
     // Spawn background task: pipe SSH output -> Tauri event -> Frontend
     tokio::spawn(async move {
-        println!("🚀 [SSH] Starting output stream for {}", sid);
+        println!("🚀 [SSH] Starting output stream for session {} (tab {})", sid, tid);
+        let event_name = format!("ssh-output-{}", tid);
         while let Some(data) = output_rx.recv().await {
-            let _ = app_handle.emit("ssh-output", serde_json::json!({
+            println!("📤 [SSH] Emitting data to {} ({} bytes)", event_name, data.len());
+            let text = String::from_utf8_lossy(&data).to_string();
+            let _ = app_handle.emit(&event_name, serde_json::json!({
                 "sessionId": sid,
-                "tabId": tid,
-                "data": data,
+                "data": text,
             }));
         }
-        println!("🔌 [SSH] Output stream closed for {}", sid);
+        println!("🔌 [SSH] Output stream closed for session {}", sid);
     });
 
     Ok(ConnectResponse {
