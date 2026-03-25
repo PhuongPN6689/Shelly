@@ -172,6 +172,15 @@ pub async fn sftp_list_dir(
 }
 
 #[tauri::command]
+pub async fn sftp_get_home(
+    state: State<'_, AppState>,
+    session_id: String,
+) -> Result<String, String> {
+    let id = Uuid::parse_str(&session_id).map_err(|e| e.to_string())?;
+    state.session_manager.sftp_get_home(&id).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub async fn ssh_broadcast_data(
     state: State<'_, AppState>,
     session_ids: Vec<String>,

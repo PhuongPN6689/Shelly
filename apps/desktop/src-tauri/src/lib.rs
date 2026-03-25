@@ -65,6 +65,7 @@ pub fn run() {
             ssh_commands::ssh_resize,
             ssh_commands::ssh_list_sessions,
             ssh_commands::sftp_list_dir,
+            ssh_commands::sftp_get_home,
             ssh_commands::ssh_broadcast_data,
             ssh_commands::ssh_broadcast_resize,
             ssh_commands::ssh_start_tunnel,

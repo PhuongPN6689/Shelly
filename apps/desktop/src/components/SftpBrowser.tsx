@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { useAppStore } from '../stores/appStore';
 import './SftpBrowser.css';
@@ -13,21 +13,47 @@ interface SftpFileItem {
 
 export default function SftpBrowser() {
   const { tabs, activeTabId } = useAppStore();
-  const [currentPath, setCurrentPath] = useState('/');
+  const [currentPath, setCurrentPath] = useState('');
   const [files, setFiles] = useState<SftpFileItem[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const initializedRef = useRef<string | null>(null);
 
   const activeTab = tabs.find((t) => t.id === activeTabId);
 
+  // Effect 1: Handle first-time connection and home directory resolution
   useEffect(() => {
     if (activeTab?.isConnected && activeTab.sessionId) {
-      loadDirectory(currentPath);
+      if (initializedRef.current !== activeTab.sessionId) {
+        const initSftp = async () => {
+          try {
+            const sid = activeTab.sessionId!;
+            initializedRef.current = sid;
+            const home = await invoke<string>('sftp_get_home', { sessionId: sid });
+            console.log('SFTP Home:', home);
+            setCurrentPath(home);
+          } catch (e) {
+            console.error('Failed to get SFTP home:', e);
+            initializedRef.current = activeTab.sessionId;
+            setCurrentPath('/'); // Fallback to /
+          }
+        };
+        initSftp();
+      }
     } else {
       setFiles([]);
       setError(null);
+      initializedRef.current = null;
+      setCurrentPath(''); // Reset to empty when disconnected
     }
-  }, [activeTabId, activeTab?.isConnected, currentPath]);
+  }, [activeTabId, activeTab?.isConnected, activeTab?.sessionId]);
+
+  // Effect 2: Handle loading when path changes
+  useEffect(() => {
+    if (activeTab?.isConnected && activeTab.sessionId && currentPath) {
+      loadDirectory(currentPath);
+    }
+  }, [currentPath]);
 
   async function loadDirectory(path: string) {
     if (!activeTab?.sessionId) return;
@@ -46,9 +72,10 @@ export default function SftpBrowser() {
         if (!a.is_dir && b.is_dir) return 1;
         return a.name.localeCompare(b.name);
       });
-      // Filter out . and .. if needed, but normally keep .. for navigation
+      // Filter out . and .. from raw listing as we handle them ourselves
+      const filtered = result.filter(f => f.name !== '.' && f.name !== '..');
       
-      setFiles(result);
+      setFiles(filtered);
       setCurrentPath(path);
     } catch (e: any) {
       console.error('SFTP load error:', e);
@@ -115,6 +142,20 @@ export default function SftpBrowser() {
               </tr>
             </thead>
             <tbody>
+              {/* Synthetic .. entry if not at root */}
+              {currentPath !== '/' && (
+                <tr 
+                  onDoubleClick={() => handleNavigate({ name: '..', is_dir: true } as SftpFileItem)}
+                  className="is-dir parent-dir"
+                >
+                  <td className="file-name">
+                    <span className="file-icon">📁</span>
+                    ..
+                  </td>
+                  <td className="file-size">--</td>
+                </tr>
+              )}
+              
               {files.map((file, idx) => (
                 <tr 
                   key={idx} 

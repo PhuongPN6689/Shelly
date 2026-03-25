@@ -73,6 +73,7 @@ pub struct SshSession {
 #[derive(Clone)]
 struct SshClientHandler {
     output_tx: mpsc::UnboundedSender<Vec<u8>>,
+    shell_channel_id: Arc<Mutex<Option<russh::ChannelId>>>,
 }
 
 #[async_trait::async_trait]
@@ -89,24 +90,31 @@ impl russh::client::Handler for SshClientHandler {
 
     async fn data(
         &mut self,
-        _channel: russh::ChannelId,
+        channel: russh::ChannelId,
         data: &[u8],
         _session: &mut russh::client::Session,
     ) -> Result<(), Self::Error> {
-        println!("📝 [SSH] Handler received data ({} bytes)", data.len());
-        let _ = self.output_tx.send(data.to_vec());
+        // Filter: only forward data if it belongs to our shell channel
+        let shell_id = *self.shell_channel_id.lock().await;
+        if Some(channel) == shell_id {
+            // println!("📝 [SSH] Handler received shell data ({} bytes)", data.len());
+            let _ = self.output_tx.send(data.to_vec());
+        }
         Ok(())
     }
 
     async fn extended_data(
         &mut self,
-        _channel: russh::ChannelId,
+        channel: russh::ChannelId,
         _ext: u32,
         data: &[u8],
         _session: &mut russh::client::Session,
     ) -> Result<(), Self::Error> {
-        println!("📝 [SSH] Handler received extended data ({} bytes)", data.len());
-        let _ = self.output_tx.send(data.to_vec());
+        let shell_id = *self.shell_channel_id.lock().await;
+        if Some(channel) == shell_id {
+            // println!("📝 [SSH] Handler received extended shell data ({} bytes)", data.len());
+            let _ = self.output_tx.send(data.to_vec());
+        }
         Ok(())
     }
 }
@@ -129,8 +137,10 @@ impl SshSession {
     /// Connect to the remote host, authenticate, open shell, and start reading output
     pub async fn connect(&mut self) -> Result<(), SshError> {
         let ssh_config = russh::client::Config::default();
+        let shell_channel_id = Arc::new(Mutex::new(None));
         let handler = SshClientHandler {
             output_tx: self.output_tx.clone(),
+            shell_channel_id: shell_channel_id.clone(),
         };
 
         println!("🐚 [SSH] Handshaking with {}:{}...", self.config.host, self.config.port);
@@ -186,6 +196,13 @@ impl SshSession {
                 println!("❌ [SSH] Failed to open channel: {}", e);
                 SshError::ChannelError(e.to_string())
             })?;
+        
+        // Mark this channel as the shell channel for the handler
+        {
+            let mut guard = shell_channel_id.lock().await;
+            *guard = Some(channel.id());
+            println!("🆔 [SSH] Shell channel identified: {:?}", channel.id());
+        }
 
         println!("⌨️ [SSH] Requesting PTY...");
         // Request PTY (cols=220, rows=50 — will be resized by frontend)
@@ -319,6 +336,32 @@ impl SshSession {
 
         let sftp = self.sftp_channel.as_ref().unwrap();
         sftp.list_dir(path).await.map_err(|e| SshError::ChannelError(e))
+    }
+
+    /// Get the SFTP home directory (canonicalize "." to get user's home)
+    pub async fn sftp_get_home(&mut self) -> Result<String, SshError> {
+        if self.sftp_channel.is_none() {
+            let handle = self
+                .handle
+                .as_ref()
+                .ok_or_else(|| SshError::ChannelError("No connection".to_string()))?
+                .clone();
+            let channel = handle
+                .channel_open_session()
+                .await
+                .map_err(|e| SshError::ChannelError(e.to_string()))?;
+            channel
+                .request_subsystem(false, "sftp")
+                .await
+                .map_err(|e| SshError::ChannelError(e.to_string()))?;
+            let manager = crate::sftp::SftpManager::new(channel)
+                .await
+                .map_err(|e| SshError::ChannelError(e))?;
+            self.sftp_channel = Some(manager);
+        }
+
+        let sftp = self.sftp_channel.as_ref().unwrap();
+        sftp.get_home(&self.config.username).await.map_err(|e| SshError::ChannelError(e))
     }
 
     /// Start a port forwarding tunnel
@@ -467,6 +510,19 @@ impl SessionManager {
             .ok_or_else(|| SshError::SessionNotFound(id.to_string()))?;
         let mut guard = session.lock().await;
         guard.sftp_list_dir(path).await
+    }
+
+    /// Get the SFTP home directory (the user's default working directory)
+    pub async fn sftp_get_home(&self, id: &Uuid) -> Result<String, SshError> {
+        let session = self
+            .sessions
+            .lock()
+            .await
+            .get(id)
+            .cloned()
+            .ok_or_else(|| SshError::SessionNotFound(id.to_string()))?;
+        let mut guard = session.lock().await;
+        guard.sftp_get_home().await
     }
 
     /// Start a tunnel for a specific session
