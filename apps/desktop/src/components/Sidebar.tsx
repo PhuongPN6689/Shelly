@@ -4,10 +4,11 @@
 import { useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { useAppStore, Host } from '../stores/appStore';
+import SftpBrowser from './SftpBrowser';
 import './Sidebar.css';
 
 export default function Sidebar() {
-  const { hosts, setHosts, setShowHostEditor, addTab } = useAppStore();
+  const { hosts, setHosts, setShowHostEditor, addTab, sidebarTab, setSidebarTab } = useAppStore();
   const [searchQuery, setSearchQuery] = useState('');
   const [isLoading, setIsLoading] = useState(true);
 
@@ -67,18 +68,35 @@ export default function Sidebar() {
 
   return (
     <aside className="sidebar">
-      <div className="sidebar-header">
-        <h2 className="sidebar-title">
-          <span className="icon">🐚</span> Hosts
-        </h2>
-        <button
-          className="btn-add"
-          onClick={() => setShowHostEditor(true)}
-          title="Add Host"
+      <div className="sidebar-tabs">
+        <button 
+          className={`sidebar-tab ${sidebarTab === 'hosts' ? 'active' : ''}`}
+          onClick={() => setSidebarTab('hosts')}
         >
-          +
+          Hosts
+        </button>
+        <button 
+          className={`sidebar-tab ${sidebarTab === 'sftp' ? 'active' : ''}`}
+          onClick={() => setSidebarTab('sftp')}
+        >
+          SFTP
         </button>
       </div>
+
+      {sidebarTab === 'hosts' && (
+        <>
+          <div className="sidebar-header">
+            <h2 className="sidebar-title">
+              <span className="icon">🐚</span> Hosts
+            </h2>
+            <button
+              className="btn-add"
+              onClick={() => setShowHostEditor(true)}
+              title="Add Host"
+            >
+              +
+            </button>
+          </div>
 
       <div className="sidebar-search">
         <input
@@ -140,6 +158,12 @@ export default function Sidebar() {
           ))
         )}
       </div>
+        </>
+      )}
+
+      {sidebarTab === 'sftp' && (
+        <SftpBrowser />
+      )}
     </aside>
   );
 }

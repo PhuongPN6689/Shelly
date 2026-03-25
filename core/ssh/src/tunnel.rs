@@ -4,9 +4,9 @@
 use crate::session::SshError;
 use russh::client::Handle;
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 use std::net::SocketAddr;
 use tokio::net::TcpListener;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use uuid::Uuid;
 
 /// Port forwarding direction
@@ -69,7 +69,7 @@ impl ActiveTunnel {
 /// Start a local port forwarding tunnel
 /// Listens on local_port and forwards connections through SSH to remote_host:remote_port
 pub async fn start_local_forward<H: russh::client::Handler + Send + 'static>(
-    handle: Handle<H>,
+    handle: Arc<Handle<H>>,
     config: TunnelConfig,
 ) -> Result<ActiveTunnel, SshError> {
     let bind_addr: SocketAddr = format!("{}:{}", config.local_host, config.local_port)
@@ -106,30 +106,16 @@ pub async fn start_local_forward<H: russh::client::Handler + Send + 'static>(
                                 }
                             };
 
-                            // Pipe data between local stream and SSH channel
                             tokio::spawn(async move {
-                                let mut buf = vec![0u8; 8192];
-                                // Simple bidirectional copy
-                                // In production, use tokio::io::copy_bidirectional
-                                loop {
-                                    tokio::select! {
-                                        result = local_stream.read(&mut buf) => {
-                                            match result {
-                                                Ok(0) => break,
-                                                Ok(n) => {
-                                                    if channel.data(&buf[..n]).await.is_err() {
-                                                        break;
-                                                    }
-                                                }
-                                                Err(_) => break,
-                                            }
-                                        }
-                                    }
-                                }
+                                let mut stream = channel.into_stream();
+                                let _ = tokio::io::copy_bidirectional(&mut local_stream, &mut stream).await;
                             });
                         }
                         Err(e) => {
                             tracing::error!("Accept error: {}", e);
+                            if e.kind() == std::io::ErrorKind::AddrInUse {
+                                break;
+                            }
                         }
                     }
                 }

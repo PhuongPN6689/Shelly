@@ -17,6 +17,7 @@ export default function HostEditor() {
   const [authType, setAuthType] = useState('password');
   const [password, setPassword] = useState('');
   const [keyPath, setKeyPath] = useState('');
+  const [vaultRef, setVaultRef] = useState('');
   const [tags, setTags] = useState('');
   const [notes, setNotes] = useState('');
   const [isSaving, setIsSaving] = useState(false);
@@ -31,6 +32,7 @@ export default function HostEditor() {
       setAuthType(editingHost.auth_type);
       setPassword(editingHost.password_encrypted || '');
       setKeyPath(editingHost.private_key_encrypted || '');
+      setVaultRef(editingHost.vault_ref || '');
       const parsedTags: string[] = JSON.parse(editingHost.tags || '[]');
       setTags(parsedTags.join(', '));
       setNotes(editingHost.notes || '');
@@ -47,6 +49,7 @@ export default function HostEditor() {
     setAuthType('password');
     setPassword('');
     setKeyPath('');
+    setVaultRef('');
     setTags('');
     setNotes('');
     setError('');
@@ -73,6 +76,7 @@ export default function HostEditor() {
           authType,
           password: authType === 'password' ? password : null,
           privateKey: authType === 'key' ? keyPath : null,
+          vaultRef: authType === 'vault' ? vaultRef : null,
           tags: tagList,
           notes,
         });
@@ -86,6 +90,7 @@ export default function HostEditor() {
           authType,
           password: authType === 'password' ? password : null,
           privateKey: authType === 'key' ? keyPath : null,
+          vaultRef: authType === 'vault' ? vaultRef : null,
           tags: tagList,
           notes,
         });
@@ -198,7 +203,6 @@ export default function HostEditor() {
               />
             </div>
           )}
-
           {authType === 'key' && (
             <div className="form-group">
               <label>Private Key Path</label>
@@ -208,6 +212,34 @@ export default function HostEditor() {
                 onChange={(e) => setKeyPath(e.target.value)}
                 placeholder="~/.ssh/id_rsa"
               />
+            </div>
+          )}
+          {authType === 'vault' && (
+            <div className="form-group">
+              <label>Vault Reference (ID)</label>
+              <div className="vault-input">
+                <select 
+                  onChange={(e) => {
+                    const prefix = e.target.value;
+                    const value = vaultRef.includes(':') ? vaultRef.split(':')[1] : vaultRef;
+                    setVaultRef(`${prefix}:${value}`);
+                  }}
+                  value={vaultRef.startsWith('1pw') ? '1pw' : 'bw'}
+                >
+                  <option value="bw">Bitwarden</option>
+                  <option value="1pw">1Password</option>
+                </select>
+                <input
+                  type="text"
+                  value={vaultRef.includes(':') ? vaultRef.split(':')[1] : vaultRef}
+                  onChange={(e) => {
+                    const prefix = vaultRef.startsWith('1pw') ? '1pw' : 'bw';
+                    setVaultRef(`${prefix}:${e.target.value}`);
+                  }}
+                  placeholder="Item ID"
+                />
+              </div>
+              <p className="form-hint">Reference format: prefix:ID (e.g., bw:uuid)</p>
             </div>
           )}
 

@@ -25,3 +25,5 @@ tracing = "0.1"
 shelly-ssh = { path = "../../../core/ssh" }
 shelly-db = { path = "../../../core/db" }
 shelly-crypto = { path = "../../../core/crypto" }
+shelly-sync = { path = "../../../core/sync" }
+shelly-vault = { path = "../../../core/vault" }

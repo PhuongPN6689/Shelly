@@ -1,0 +1,26 @@
+[[permission]]
+identifier = "allow-all-commands"
+description = "Allows all custom commands in Shelly"
+
+[permission.commands]
+allow = [
+    "get_hosts",
+    "create_host",
+    "update_host",
+    "delete_host",
+    "search_hosts",
+    "ssh_connect",
+    "ssh_disconnect",
+    "ssh_send_data",
+    "ssh_resize",
+    "ssh_list_sessions",
+    "sftp_list_dir",
+    "ssh_broadcast_data",
+    "ssh_broadcast_resize",
+    "ssh_start_tunnel",
+    "ssh_stop_tunnel",
+    "vault_get_bw_item",
+    "vault_get_1pw_item",
+    "sync_git_push",
+    "sync_git_pull"
+]

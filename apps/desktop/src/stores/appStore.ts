@@ -47,6 +47,15 @@ export interface HistoryEntry {
   executed_at: string;
 }
 
+export interface Tunnel {
+  id: string;
+  session_id: string;
+  local_port: number;
+  remote_host: string;
+  remote_port: number;
+  is_active: boolean;
+}
+
 // Split layout types
 export type SplitLayout = '1x1' | '1x2' | '2x1' | '2x2' | '2x3' | '3x2' | '3x3' | '4x4';
 
@@ -77,8 +86,11 @@ interface AppState {
   editingHost: Host | null;
   setShowHostEditor: (show: boolean, host?: Host | null) => void;
 
-  rightPanelTab: 'history' | 'scripts';
-  setRightPanelTab: (tab: 'history' | 'scripts') => void;
+  rightPanelTab: 'history' | 'scripts' | 'tunnels';
+  setRightPanelTab: (tab: 'history' | 'scripts' | 'tunnels') => void;
+
+  sidebarTab: 'hosts' | 'sftp';
+  setSidebarTab: (tab: 'hosts' | 'sftp') => void;
 
   // Scripts
   scripts: Script[];
@@ -88,6 +100,12 @@ interface AppState {
   history: HistoryEntry[];
   setHistory: (history: HistoryEntry[]) => void;
   addHistory: (entry: HistoryEntry) => void;
+
+  // Tunnels
+  tunnels: Tunnel[];
+  addTunnel: (tunnel: Tunnel) => void;
+  removeTunnel: (id: string) => void;
+  updateTunnel: (id: string, update: Partial<Tunnel>) => void;
 }
 
 export const useAppStore = create<AppState>((set) => ({
@@ -141,6 +159,9 @@ export const useAppStore = create<AppState>((set) => ({
   rightPanelTab: 'history',
   setRightPanelTab: (tab) => set({ rightPanelTab: tab }),
 
+  sidebarTab: 'hosts',
+  setSidebarTab: (tab) => set({ sidebarTab: tab }),
+
   // Scripts
   scripts: [],
   setScripts: (scripts) => set({ scripts }),
@@ -149,4 +170,13 @@ export const useAppStore = create<AppState>((set) => ({
   history: [],
   setHistory: (history) => set({ history }),
   addHistory: (entry) => set((s) => ({ history: [entry, ...s.history] })),
+
+  // Tunnels
+  tunnels: [],
+  addTunnel: (tunnel) => set((s) => ({ tunnels: [...s.tunnels, tunnel] })),
+  removeTunnel: (id) => set((s) => ({ tunnels: s.tunnels.filter((t) => t.id !== id) })),
+  updateTunnel: (id, update) =>
+    set((s) => ({
+      tunnels: s.tunnels.map((t) => (t.id === id ? { ...t, ...update } : t)),
+    })),
 }));

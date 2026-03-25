@@ -4836,6 +4836,8 @@ dependencies = [
  "shelly-crypto",
  "shelly-db",
  "shelly-ssh",
+ "shelly-sync",
+ "shelly-vault",
  "tauri",
  "tauri-build",
  "tauri-plugin-opener",
@@ -4876,6 +4878,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "shelly-crypto",
+ "shelly-db",
  "tokio",
  "uuid",
 ]

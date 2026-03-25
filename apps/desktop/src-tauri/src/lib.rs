@@ -3,17 +3,18 @@
 
 mod ssh_commands;
 mod host_commands;
+mod vault_commands;
+mod sync_commands;
 
 use shelly_db::Database;
 use shelly_ssh::session::SessionManager;
-use std::sync::Arc;
 use tauri::Manager;
-use tokio::sync::Mutex;
 
 /// Shared application state accessible from Tauri commands
 pub struct AppState {
     pub db: Database,
-    pub session_manager: Arc<Mutex<SessionManager>>,
+    pub session_manager: SessionManager,
+    pub app_handle: tauri::AppHandle,
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -36,7 +37,8 @@ pub fn run() {
                     Ok(db) => {
                         let state = AppState {
                             db,
-                            session_manager: Arc::new(Mutex::new(SessionManager::new())),
+                            session_manager: SessionManager::new(),
+                            app_handle: app_handle.clone(),
                         };
                         app_handle.manage(state);
                         tracing::info!("Database initialized at {}", db_path.display());
@@ -62,6 +64,15 @@ pub fn run() {
             ssh_commands::ssh_send_data,
             ssh_commands::ssh_resize,
             ssh_commands::ssh_list_sessions,
+            ssh_commands::sftp_list_dir,
+            ssh_commands::ssh_broadcast_data,
+            ssh_commands::ssh_broadcast_resize,
+            ssh_commands::ssh_start_tunnel,
+            ssh_commands::ssh_stop_tunnel,
+            vault_commands::vault_get_bw_item,
+            vault_commands::vault_get_1pw_item,
+            sync_commands::sync_git_push,
+            sync_commands::sync_git_pull,
             // Utility
             greet,
         ])

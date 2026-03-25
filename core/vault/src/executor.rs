@@ -20,7 +20,7 @@ pub async fn execute_vault_cli(
     args: &[&str],
     timeout_secs: u64,
 ) -> Result<String, VaultError> {
-    let mut child = Command::new(cmd)
+    let child = Command::new(cmd)
         .args(args)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

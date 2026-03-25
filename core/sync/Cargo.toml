@@ -12,3 +12,4 @@ chrono = { version = "0.4", features = ["serde"] }
 uuid = { version = "1.6", features = ["v4", "serde"] }
 sha2 = "0.10"
 shelly-crypto = { path = "../crypto" }
+shelly-db = { path = "../db" }

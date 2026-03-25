@@ -1,7 +1,27 @@
-# Tauri + React + Typescript
+# Shelly Desktop App
 
-This template should help get you started developing with Tauri, React and Typescript in Vite.
+Giao diện Desktop cho trình quản lý SSH Shelly (Tauri + React).
 
-## Recommended IDE Setup
+## 🚀 Chạy ứng dụng
 
-- [VS Code](https://code.visualstudio.com/) + [Tauri](https://marketplace.visualstudio.com/items?itemName=tauri-apps.tauri-vscode) + [rust-analyzer](https://marketplace.visualstudio.com/items?itemName=rust-lang.rust-analyzer)
+Trong thư mục `apps/desktop`, chạy các lệnh sau:
+
+### 1. Cài đặt thư viện (nếu chưa làm)
+```bash
+npm install
+```
+
+### 2. Chạy chế độ phát triển (Tauri Dev)
+```bash
+npm run tauri dev
+```
+
+> [!NOTE]
+> Lần đầu tiên chạy lệnh `tauri dev` sẽ mất vài phút để Rust biên dịch toàn bộ mã nguồn sang mã máy. Các lần chạy sau sẽ có cơ chế cache giúp tốc độ khởi động nhanh hơn.
+
+## 📁 Cấu trúc thư mục
+
+- `src/`: Mã nguồn giao diện (React + TypeScript).
+- `src-tauri/`: Mã nguồn Backend (Rust) xử lý SSH, SFTP.
+- `src/components/`: Chứa các UI components như TerminalTab, HostEditor, v.v.
+- `src/stores/`: Quản lý trạng thái ứng dụng (Zustand).

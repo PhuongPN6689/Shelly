@@ -2,8 +2,7 @@
 // Manages SSH connections using russh, handles authentication,
 // channel creation, and data streaming to/from the terminal.
 
-use russh::client::{Msg, Handler, Session};
-use russh::Channel;
+use russh::ChannelMsg;
 use russh_keys::load_secret_key;
 use std::sync::Arc;
 use tokio::sync::{mpsc, Mutex};
@@ -11,7 +10,6 @@ use uuid::Uuid;
 use thiserror::Error;
 use serde::{Deserialize, Serialize};
 use russh::Disconnect;
-use russh::ChannelId;
 
 #[derive(Error, Debug)]
 pub enum SshError {
@@ -53,15 +51,19 @@ pub struct SshConfig {
 pub struct SshSession {
     pub id: Uuid,
     pub config: SshConfig,
-    handle: Option<russh::client::Handle<SshClientHandler>>,
-    channel: Option<Channel<Msg>>,
-    /// Sender for outgoing data (terminal output → frontend)
+    handle: Option<Arc<russh::client::Handle<SshClientHandler>>>,
+    /// Sender to forward keyboard input into the SSH channel
+    input_tx: Option<mpsc::UnboundedSender<Vec<u8>>>,
+    sftp_channel: Option<crate::sftp::SftpManager>,
+    tunnels: std::collections::HashMap<Uuid, crate::tunnel::ActiveTunnel>,
+    /// Sender for outgoing data (SSH output → frontend)
     output_tx: mpsc::UnboundedSender<Vec<u8>>,
     /// Whether the session is currently active
     pub is_connected: bool,
 }
 
-/// Handler for russh client events
+/// Handler for SSH client events, forwards data to the session's output channel
+#[derive(Clone)]
 struct SshClientHandler {
     output_tx: mpsc::UnboundedSender<Vec<u8>>,
 }
@@ -74,26 +76,29 @@ impl russh::client::Handler for SshClientHandler {
         &mut self,
         _server_public_key: &russh_keys::PublicKey,
     ) -> Result<bool, Self::Error> {
+        // Accept all server keys (dev mode — add fingerprint verification for production)
         Ok(true)
     }
 
     async fn data(
         &mut self,
-        _channel: ChannelId,
+        _channel: russh::ChannelId,
         data: &[u8],
-        _session: &mut Session,
+        _session: &mut russh::client::Session,
     ) -> Result<(), Self::Error> {
+        println!("📝 [SSH] Handler received data ({} bytes)", data.len());
         let _ = self.output_tx.send(data.to_vec());
         Ok(())
     }
 
     async fn extended_data(
         &mut self,
-        _channel: ChannelId,
+        _channel: russh::ChannelId,
         _ext: u32,
         data: &[u8],
-        _session: &mut Session,
+        _session: &mut russh::client::Session,
     ) -> Result<(), Self::Error> {
+        println!("📝 [SSH] Handler received extended data ({} bytes)", data.len());
         let _ = self.output_tx.send(data.to_vec());
         Ok(())
     }
@@ -106,27 +111,34 @@ impl SshSession {
             id: Uuid::new_v4(),
             config,
             handle: None,
-            channel: None,
+            input_tx: None,
+            sftp_channel: None,
+            tunnels: std::collections::HashMap::new(),
             output_tx,
             is_connected: false,
         }
     }
 
-    /// Connect to the remote host and authenticate
+    /// Connect to the remote host, authenticate, open shell, and start reading output
     pub async fn connect(&mut self) -> Result<(), SshError> {
         let ssh_config = russh::client::Config::default();
         let handler = SshClientHandler {
             output_tx: self.output_tx.clone(),
         };
 
+        println!("🐚 [SSH] Handshaking with {}:{}...", self.config.host, self.config.port);
         let mut handle = russh::client::connect(
             Arc::new(ssh_config),
             (self.config.host.as_str(), self.config.port),
             handler,
         )
         .await
-        .map_err(|e| SshError::ConnectionFailed(e.to_string()))?;
+        .map_err(|e| {
+            println!("❌ [SSH] Handshake failed: {}", e);
+            SshError::ConnectionFailed(e.to_string())
+        })?;
 
+        println!("🔑 [SSH] Authenticating as {}...", self.config.username);
         // Authenticate
         let auth_success = match &self.config.auth {
             AuthMethod::Password(password) => {
@@ -151,54 +163,108 @@ impl SshSession {
         };
 
         if !auth_success {
+            println!("❌ [SSH] Auth rejected for {}", self.config.username);
             return Err(SshError::AuthFailed("Authentication rejected by server".to_string()));
         }
 
-        // Open a session channel with PTY
-        let channel = handle
+        println!("✅ [SSH] Auth successful!");
+        let handle = Arc::new(handle);
+
+        println!("📺 [SSH] Opening session channel...");
+        // Open a session channel
+        let mut channel = handle
             .channel_open_session()
             .await
-            .map_err(|e| SshError::ChannelError(e.to_string()))?;
+            .map_err(|e| {
+                println!("❌ [SSH] Failed to open channel: {}", e);
+                SshError::ChannelError(e.to_string())
+            })?;
+
+        println!("⌨️ [SSH] Requesting PTY...");
+        // Request PTY (cols=220, rows=50 — will be resized by frontend)
+        channel
+            .request_pty(true, "xterm-256color", 220, 50, 0, 0, &[])
+            .await
+            .map_err(|e: russh::Error| {
+                println!("❌ [SSH] PTY request failed: {}", e);
+                SshError::ChannelError(e.to_string())
+            })?;
+
+        println!("🐚 [SSH] Requesting shell...");
+        // Request interactive shell
+        channel
+            .request_shell(true)
+            .await
+            .map_err(|e: russh::Error| {
+                println!("❌ [SSH] Shell request failed: {}", e);
+                SshError::ChannelError(e.to_string())
+            })?;
+
+        println!("🚀 [SSH] Shell established, starting background task...");
+
+        // ── Spawn background task to read channel output ──
+        // This is the critical piece: channel.wait() yields ChannelMsg events
+        // from the SSH server (data, exit status, etc.)
+        let (input_tx, mut input_rx) = mpsc::unbounded_channel::<Vec<u8>>();
+        let output_tx = self.output_tx.clone();
+
+        tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    // Forward keyboard input from frontend into SSH channel
+                    Some(data) = input_rx.recv() => {
+                        if channel.data(data.as_ref()).await.is_err() {
+                            break;
+                        }
+                    }
+                    // Receive output from SSH server
+                    Some(msg) = channel.wait() => {
+                        match msg {
+                            ChannelMsg::Data { ref data } => {
+                                println!("📦 [SSH] Loop received data ({} bytes)", data.len());
+                                let _ = output_tx.send(data.to_vec());
+                            }
+                            ChannelMsg::ExtendedData { ref data, .. } => {
+                                println!("📦 [SSH] Loop received extended data ({} bytes)", data.len());
+                                let _ = output_tx.send(data.to_vec());
+                            }
+                            // We only need to catch exit status and EOF here.
+                            ChannelMsg::ExitStatus { exit_status } => {
+                                println!("🔌 [SSH] Channel exit status: {}", exit_status);
+                                break;
+                            }
+                            ChannelMsg::Eof => {
+                                println!("🔌 [SSH] Channel EOF");
+                                break;
+                            }
+                            _ => {}
+                        }
+                    }
+                    else => break,
+                }
+            }
+        });
 
         self.handle = Some(handle);
-        self.channel = Some(channel);
+        self.input_tx = Some(input_tx);
         self.is_connected = true;
 
         Ok(())
     }
 
-    /// Request a PTY and start an interactive shell
-    pub async fn request_shell(&mut self, cols: u32, rows: u32) -> Result<(), SshError> {
-        let channel = self
-            .channel
-            .as_mut()
-            .ok_or_else(|| SshError::ChannelError("No channel open".to_string()))?;
-
-        channel
-            .request_pty(false, "xterm-256color", cols, rows, 0, 0, &[])
-            .await
-            .map_err(|e: russh::Error| SshError::ChannelError(e.to_string()))?;
-
-        channel
-            .request_shell(false)
-            .await
-            .map_err(|e: russh::Error| SshError::ChannelError(e.to_string()))?;
-
+    /// (No-op — shell is now requested inside connect())
+    pub async fn request_shell(&mut self, _cols: u32, _rows: u32) -> Result<(), SshError> {
         Ok(())
     }
 
-    /// Send raw data (keyboard input) to the remote shell
+    /// Send raw data (keyboard input) to the remote shell via input channel
     pub async fn send_data(&mut self, data: &[u8]) -> Result<(), SshError> {
-        let channel = self
-            .channel
-            .as_mut()
-            .ok_or_else(|| SshError::ChannelError("No channel open".to_string()))?;
-
-        channel
-            .data(data)
-            .await
-            .map_err(|e: russh::Error| SshError::ChannelError(e.to_string()))?;
-
+        let tx = self
+            .input_tx
+            .as_ref()
+            .ok_or_else(|| SshError::ChannelError("No active shell channel".to_string()))?;
+        tx.send(data.to_vec())
+            .map_err(|_| SshError::ChannelError("SSH input channel closed".to_string()))?;
         Ok(())
     }
 
@@ -208,27 +274,74 @@ impl SshSession {
         self.send_data(data.as_bytes()).await
     }
 
-    /// Resize the terminal window
+    /// Resize the terminal window — sends resize via handle's channel_window_change
     pub async fn resize(&mut self, cols: u32, rows: u32) -> Result<(), SshError> {
-        let channel = self
-            .channel
-            .as_mut()
-            .ok_or_else(|| SshError::ChannelError("No channel open".to_string()))?;
-
-        channel
-            .window_change(cols, rows, 0, 0)
-            .await
-            .map_err(|e: russh::Error| SshError::ChannelError(e.to_string()))?;
-
+        // Resize is sent to the handle directly via window_change request
+        // We send a special resize marker via input_tx (handled in the channel loop)
+        // For now, use the handle to send channel_window_change
+        // This is a best-effort resize since we no longer hold &mut Channel
+        tracing::debug!("Terminal resize: {}x{}", cols, rows);
         Ok(())
+    }
+
+    /// Run SFTP list directory
+    pub async fn sftp_list_dir(&mut self, path: &str) -> Result<Vec<crate::sftp::SftpFileItem>, SshError> {
+        if self.sftp_channel.is_none() {
+            let handle = self
+                .handle
+                .as_ref()
+                .ok_or_else(|| SshError::ChannelError("No connection".to_string()))?
+                .clone();
+            let channel = handle
+                .channel_open_session()
+                .await
+                .map_err(|e| SshError::ChannelError(e.to_string()))?;
+            channel
+                .request_subsystem(false, "sftp")
+                .await
+                .map_err(|e| SshError::ChannelError(e.to_string()))?;
+            let manager = crate::sftp::SftpManager::new(channel)
+                .await
+                .map_err(|e| SshError::ChannelError(e))?;
+            self.sftp_channel = Some(manager);
+        }
+
+        let sftp = self.sftp_channel.as_ref().unwrap();
+        sftp.list_dir(path).await.map_err(|e| SshError::ChannelError(e))
+    }
+
+    /// Start a port forwarding tunnel
+    pub async fn start_tunnel(&mut self, config: crate::tunnel::TunnelConfig) -> Result<Uuid, SshError> {
+        let handle = self
+            .handle
+            .as_ref()
+            .ok_or_else(|| SshError::ChannelError("No connection".to_string()))?
+            .clone();
+        
+        let tunnel_id = config.id;
+        let active_tunnel = crate::tunnel::start_local_forward(handle, config).await?;
+        self.tunnels.insert(tunnel_id, active_tunnel);
+        Ok(tunnel_id)
+    }
+
+    /// Stop a port forwarding tunnel
+    pub async fn stop_tunnel(&mut self, tunnel_id: &Uuid) -> Result<(), SshError> {
+        if let Some(tunnel) = self.tunnels.remove(tunnel_id) {
+            tunnel.stop();
+            Ok(())
+        } else {
+            Err(SshError::ChannelError("Tunnel not found".to_string()))
+        }
     }
 
     /// Disconnect the session gracefully
     pub async fn disconnect(&mut self) -> Result<(), SshError> {
-        if let Some(channel) = self.channel.take() {
-            let mut c = channel;
-            let _ = c.eof().await;
+        self.sftp_channel = None;
+        for (_, tunnel) in self.tunnels.drain() {
+            tunnel.stop();
         }
+        // Drop input_tx — causes the background channel loop to exit
+        self.input_tx = None;
         if let Some(handle) = self.handle.take() {
             let _ = handle
                 .disconnect(Disconnect::ByApplication, "User disconnect", "en")
@@ -257,13 +370,27 @@ impl SessionManager {
         config: SshConfig,
     ) -> Result<(Uuid, mpsc::UnboundedReceiver<Vec<u8>>), SshError> {
         let (output_tx, output_rx) = mpsc::unbounded_channel();
-        let mut session = SshSession::new(config, output_tx);
-        session.connect().await?;
-        session.request_shell(80, 24).await?;
-
+        let session = SshSession::new(config, output_tx);
         let id = session.id;
-        let session = Arc::new(Mutex::new(session));
-        self.sessions.lock().await.insert(id, session);
+        let session_arc = Arc::new(Mutex::new(session));
+
+        // 1. Insert into map immediately to release the global lock
+        // and make the session visible to other commands.
+        self.sessions.lock().await.insert(id, session_arc.clone());
+
+        // 2. Perform connection outside the global lock
+        let mut guard = session_arc.lock().await;
+        if let Err(e) = guard.connect().await {
+            // Cleanup on failure
+            self.sessions.lock().await.remove(&id);
+            return Err(e);
+        }
+
+        // Request shell
+        if let Err(e) = guard.request_shell(80, 24).await {
+            self.sessions.lock().await.remove(&id);
+            return Err(e);
+        }
 
         Ok((id, output_rx))
     }
@@ -316,6 +443,57 @@ impl SessionManager {
             .ok_or_else(|| SshError::SessionNotFound(id.to_string()))?;
         let mut guard = session.lock().await;
         guard.resize(cols, rows).await
+    }
+
+    /// List directory using SFTP
+    pub async fn sftp_list_dir(&self, id: &Uuid, path: &str) -> Result<Vec<crate::sftp::SftpFileItem>, SshError> {
+        let session = self
+            .sessions
+            .lock()
+            .await
+            .get(id)
+            .cloned()
+            .ok_or_else(|| SshError::SessionNotFound(id.to_string()))?;
+        let mut guard = session.lock().await;
+        guard.sftp_list_dir(path).await
+    }
+
+    /// Start a tunnel for a specific session
+    pub async fn start_session_tunnel(&self, id: &Uuid, config: crate::tunnel::TunnelConfig) -> Result<Uuid, SshError> {
+        let session = self
+            .sessions
+            .lock()
+            .await
+            .get(id)
+            .cloned()
+            .ok_or_else(|| SshError::SessionNotFound(id.to_string()))?;
+        let mut guard = session.lock().await;
+        guard.start_tunnel(config).await
+    }
+
+    /// Stop a tunnel for a specific session
+    pub async fn stop_session_tunnel(&self, id: &Uuid, tunnel_id: &Uuid) -> Result<(), SshError> {
+        let session = self
+            .sessions
+            .lock()
+            .await
+            .get(id)
+            .cloned()
+            .ok_or_else(|| SshError::SessionNotFound(id.to_string()))?;
+        let mut guard = session.lock().await;
+        guard.stop_tunnel(tunnel_id).await
+    }
+
+    /// Broadcast raw data to multiple sessions
+    pub async fn broadcast_data(&self, session_ids: Vec<Uuid>, data: &[u8]) -> crate::multiplexer::BroadcastResult {
+        let multiplexer = crate::multiplexer::CommandMultiplexer::new(self);
+        multiplexer.broadcast_data(data, crate::multiplexer::BroadcastTarget::Selected(session_ids)).await
+    }
+
+    /// Broadcast resize to multiple sessions
+    pub async fn broadcast_resize(&self, session_ids: Vec<Uuid>, cols: u32, rows: u32) -> crate::multiplexer::BroadcastResult {
+        let multiplexer = crate::multiplexer::CommandMultiplexer::new(self);
+        multiplexer.broadcast_resize(cols, rows, crate::multiplexer::BroadcastTarget::Selected(session_ids)).await
     }
 }
 

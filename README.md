@@ -35,26 +35,42 @@ Shelly là một ứng dụng SSH và SFTP hiệu suất cao, đa nền tảng (
 - **Backend Service**: Viết bằng **Axum** (Rust) + **PostgreSQL**.
 - **Security**: Tuân thủ tiêu chuẩn AES-256-GCM cho dữ liệu tĩnh và ECIES cho chia sẻ nhóm.
 
-## 🛠️ Hướng dẫn phát triển
+## 🚀 Chạy ứng dụng (Quick Start)
+
+Để chạy ứng dụng Shelly trên máy tính, bố chỉ cần làm theo các bước sau:
+
+1. **Mở Terminal** (PowerShell hoặc CMD).
+2. **Di chuyển vào thư mục desktop**:
+   ```bash
+   cd apps/desktop
+   ```
+3. **Cài đặt thư viện** (chỉ cần làm lần đầu):
+   ```bash
+   npm install
+   ```
+4. **Chạy ứng dụng chế độ phát triển**:
+   ```bash
+   npm run tauri dev
+   ```
+
+> [!TIP]
+> Lần đầu chạy có thể sẽ hơi lâu vì Rust cần biên dịch toàn bộ Core Engine. Những lần sau sẽ nhanh hơn rất nhiều ạ! 🌸
+
+## 🛠️ Hướng dẫn phát triển chi tiết
 
 ### 1. Chuẩn bị môi trường
 - Cài đặt **Rust** (1.75+).
 - Cài đặt **Node.js** và **npm**.
-- Cài đặt **Docker** (để chạy backend và database).
+- Cài đặt **Docker** (nếu muốn dùng tính năng đồng bộ Backend).
 
-### 2. Chạy Backend (Sync Service)
+### 2. Chạy Backend (Sync Service - Tùy chọn)
 ```bash
 cd backend
 docker-compose up -d
 ```
 
-### 3. Build Core & Desktop
+### 3. Build & Run Desktop (Tauri)
 ```bash
-# Build Rust core
-cd core
-cargo build
-
-# Chạy ứng dụng Desktop (Tauri)
 cd apps/desktop
 npm install
 npm run tauri dev

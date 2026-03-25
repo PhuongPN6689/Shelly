@@ -2,7 +2,7 @@
 // Broadcasts commands to multiple SSH sessions simultaneously.
 // Supports selective broadcasting (broadcast to tagged/selected sessions only).
 
-use crate::session::{SessionManager, SshError};
+use crate::session::SessionManager;
 use uuid::Uuid;
 use serde::{Deserialize, Serialize};
 

@@ -1,5 +1,5 @@
 use aes_gcm::{
-    aead::{Aead, KeyInit, Payload},
+    aead::{Aead, KeyInit},
     Aes256Gcm, Nonce,
 };
 use rand::{RngCore, rngs::OsRng};

@@ -28,9 +28,15 @@ impl SftpManager {
 
         while let Some(entry) = entries.next() {
             let name = entry.file_name();
-            // What is the other struct? In earlier versions of russh_sftp it might be `entry.attrs`, `entry.metadata`, or `entry.metadata()`.
-            // Let's cause a type error that prints the fields of entry.
-            let x: () = entry;
+            let attrs = entry.metadata();
+            
+            result.push(SftpFileItem {
+                name: name,
+                size: attrs.len(),
+                is_dir: attrs.is_dir(),
+                permissions: attrs.permissions.unwrap_or(0),
+                modify_time: attrs.mtime.unwrap_or(0) as u64,
+            });
         }
 
         Ok(result)

@@ -2,6 +2,7 @@
 // Right sidebar showing command history and saved scripts
 
 import { useAppStore } from '../stores/appStore';
+import TunnelManager from './TunnelManager';
 import './RightPanel.css';
 
 export default function RightPanel() {
@@ -46,6 +47,12 @@ export default function RightPanel() {
         >
           ⚡ Scripts
         </button>
+        <button
+          className={`tab-btn ${rightPanelTab === 'tunnels' ? 'active' : ''}`}
+          onClick={() => setRightPanelTab('tunnels')}
+        >
+          🔀 Tunnels
+        </button>
       </div>
 
       <div className="right-panel-content">
@@ -69,7 +76,7 @@ export default function RightPanel() {
               ))
             )}
           </div>
-        ) : (
+        ) : rightPanelTab === 'scripts' ? (
           <div className="scripts-list">
             {scripts.length === 0 ? (
               <div className="panel-empty">No scripts saved yet</div>
@@ -94,6 +101,8 @@ export default function RightPanel() {
               ))
             )}
           </div>
+        ) : (
+          <TunnelManager />
         )}
       </div>
     </aside>
