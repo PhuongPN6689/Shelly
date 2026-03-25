@@ -24,6 +24,7 @@ pub async fn execute_vault_cli(
         .args(args)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
+        .kill_on_drop(true)
         .spawn()
         .map_err(|e| VaultError::ExecutionError(e.to_string()))?;
 
@@ -40,7 +41,6 @@ pub async fn execute_vault_cli(
         }
         Ok(Err(e)) => Err(VaultError::ExecutionError(e.to_string())),
         Err(_) => {
-            let _ = child.kill().await;
             Err(VaultError::Timeout)
         }
     }

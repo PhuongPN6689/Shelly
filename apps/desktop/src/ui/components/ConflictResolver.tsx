@@ -33,7 +33,7 @@ const ConflictResolver: React.FC<ConflictResolverProps> = ({ local, remote, onRe
         </div>
       </div>
 
-      <style jsx>{`
+      <style>{`
         .conflict-resolver {
           padding: 20px;
           background: #1e1e1e;

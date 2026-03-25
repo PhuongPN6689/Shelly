@@ -1,6 +1,12 @@
 [workspace]
 resolver = "2"
 members = [
-    "core/*",
+    "core/ssh",
+    "core/db",
+    "core/crypto",
+    "core/sftp",
+    "core/sync",
+    "core/vault",
     "backend",
+    "apps/desktop/src-tauri",
 ]

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React from 'react';
 
 interface FileItem {
   name: string;
@@ -18,7 +18,7 @@ const SftpBrowser: React.FC<{ serverName: string; files: FileItem[] }> = ({ serv
           </li>
         ))}
       </ul>
-      <style jsx>{`
+      <style>{`
         .sftp-pane {
           flex: 1;
           border: 1px solid #333;
@@ -37,7 +37,7 @@ const MultiSftpBrowser: React.FC = () => {
     <div className="multi-sftp">
       <SftpBrowser serverName="Server A" files={[{ name: 'data.zip', size: 1024, isDir: false }]} />
       <SftpBrowser serverName="Server B" files={[{ name: 'logs/', size: 0, isDir: true }]} />
-      <style jsx>{`
+      <style>{`
         .multi-sftp { display: flex; gap: 10px; height: 100%; }
       `}</style>
     </div>
